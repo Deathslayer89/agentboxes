@@ -7,8 +7,7 @@
     "gvisor",
     "ai-agents",
     "mcp",
-    "code-execution",
-    "firecracker"
+    "code-execution"
   ],
   "license": "MIT",
   "repository": {

@@ -13,6 +13,12 @@ What you get:
 
 ![A Python session creates a sandbox, runs code in it and destroys it, with the server's log below](docs/demo.gif)
 
+## Where it fits
+
+gVisor gives each sandbox its own user-space kernel without KVM or nested virtualization, so agentbox runs on a single cheap Linux VPS, where a microVM setup like Firecracker needs bare metal or nested virt. You host it yourself, so the sandboxes and the API keys they use stay on your machine, not a vendor's.
+
+What you trade for that is in [Limitations](#limitations): one host with no clustering, an egress proxy that runs under runc rather than gVisor, and key-level separation that is not strong multi-tenancy. If you would rather not run anything, a hosted sandbox service does that part for you.
+
 ## Install
 
 You need Linux, Docker 20+ (28+ if you want the network allowlist or secrets) and Node 20+.

@@ -6,6 +6,7 @@ sdk/dist/
 data/
 LATER.md
 THREAT_MODEL.md
+THREAT_MODEL.proposed.*
 __pycache__/
 *.egg-info/
 sdk-python/build/
