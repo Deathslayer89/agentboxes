@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { ConflictError, DomainError, ForbiddenError, LimitExceededError, NotFoundError, PayloadTooLargeError, ServiceUnavailableError, UnauthorizedError, ValidationError } from "../errors.js";
+import { ConflictError, DomainError, ForbiddenError, LimitExceededError, NotFoundError, PayloadTooLargeError, ServiceUnavailableError, UnauthorizedError, UnsupportedMediaTypeError, ValidationError } from "../errors.js";
 import type { Logger } from "../log.js";
 import { LOCAL_OWNER, type ApiKey } from "../models/apiKey.js";
 import type { Sandbox } from "../models/sandbox.js";
@@ -14,6 +14,22 @@ import { parseCreateRequest, parseExecRequest, parseExtendRequest } from "./vali
 
 // The status page, read once; it polls /stats and /usage.
 const STATUS_PAGE = readFileSync(fileURLToPath(new URL("./status.html", import.meta.url)), "utf8");
+
+// Hostnames a keyless server answers to, so a page on another origin cannot reach it by rebinding a name to 127.0.0.1.
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
+
+// The hostname from a Host header or URL authority, without the port or IPv6 brackets, lowercased.
+function hostnameOf(authority: string): string {
+  let name = authority.trim().toLowerCase();
+  if (name.startsWith("[")) {
+    const end = name.indexOf("]");
+    name = end === -1 ? name.slice(1) : name.slice(1, end);
+  } else {
+    const colon = name.indexOf(":");
+    if (colon !== -1) name = name.slice(0, colon);
+  }
+  return name.endsWith(".") ? name.slice(0, -1) : name;
+}
 
 // The public shape of a sandbox: everything except runtime bookkeeping.
 function view(sandbox: Sandbox, maxLifetimeSeconds: number) {
@@ -31,6 +47,7 @@ function statusFor(err: DomainError): ContentfulStatusCode {
   if (err instanceof NotFoundError) return 404;
   if (err instanceof ConflictError) return 409;
   if (err instanceof PayloadTooLargeError) return 413;
+  if (err instanceof UnsupportedMediaTypeError) return 415;
   if (err instanceof LimitExceededError) return 429;
   if (err instanceof ServiceUnavailableError) return 503;
   return 500;
@@ -111,6 +128,25 @@ export function createApp(service: SandboxService, options: AppOptions = {}): Ho
       log.info({ method: c.req.method, path: c.req.path, status: c.res.status, ms: Math.round(performance.now() - startedAt), ...(keys.length > 0 ? { owner: c.get("owner") ?? null } : {}) }, "request");
     });
   }
+
+  // A keyless server is only safe on loopback, so it refuses a request addressed to any other host; that stops a web page from reaching it by rebinding a name it controls to 127.0.0.1.
+  if (keys.length === 0) {
+    app.use(async (c, next) => {
+      if (c.req.path === "/health") return next();
+      const authority = c.req.header("host") ?? new URL(c.req.url).host;
+      if (!LOOPBACK_HOSTS.has(hostnameOf(authority))) throw new ForbiddenError("this server answers only on localhost; set AGENTBOX_API_KEY to reach it from another host");
+      return next();
+    });
+  }
+
+  // A POST is the one state-changing method a browser sends cross-origin without a CORS preflight, so requiring a JSON content type keeps a web page from forging one.
+  app.use(async (c, next) => {
+    if (c.req.method === "POST") {
+      const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+      if (type !== "application/json") throw new UnsupportedMediaTypeError("POST requests must use Content-Type: application/json");
+    }
+    return next();
+  });
 
   // Open so load balancers and uptime checks can probe without the key.
   app.get("/health", (c) => c.json({ ok: true }));

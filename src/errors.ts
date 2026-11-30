@@ -23,6 +23,9 @@ export class LimitExceededError extends DomainError {}
 // An uploaded file or archive is larger than the configured limit.
 export class PayloadTooLargeError extends DomainError {}
 
+// The request body is not the media type the endpoint accepts, for example a POST that is not application/json.
+export class UnsupportedMediaTypeError extends DomainError {}
+
 // gVisor (runsc) is not registered with Docker, or Docker cannot be reached.
 export class RuntimeUnavailableError extends DomainError {}
 

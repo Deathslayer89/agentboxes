@@ -11,6 +11,18 @@ import { SandboxService, type UsageReport } from "../../../src/services/sandboxS
 import { WarmPools } from "../../../src/services/warmPool.js";
 import { captureLog } from "../../support/captureLog.js";
 
+// Hono's test client sends a POST with no content type; the real clients always send application/json and the server now requires it, so default it here. A test that checks the guard passes its own content type.
+function sendingJson(app: ReturnType<typeof createApp>) {
+  return {
+    request(input: string, init?: RequestInit) {
+      if (init?.method !== "POST") return app.request(input, init);
+      const headers = new Headers(init.headers);
+      if (!headers.has("content-type")) headers.set("content-type", "application/json");
+      return app.request(input, { ...init, headers });
+    },
+  };
+}
+
 // HTTP layer against the fake runtime: routes, status codes and auth, no Docker.
 function makeApp(options: AppOptions = {}, env: NodeJS.ProcessEnv = {}) {
   const config = loadConfig({ POOL_SIZES: "default:0", ...env });
@@ -24,7 +36,7 @@ function makeApp(options: AppOptions = {}, env: NodeJS.ProcessEnv = {}) {
     new CounterIdGenerator("sbx_"),
     new WarmPools(),
   );
-  return { app: createApp(service, { adminKeys: config.adminKeys, ...options }), service, runtime };
+  return { app: sendingJson(createApp(service, { adminKeys: config.adminKeys, ...options })), service, runtime };
 }
 
 test("the sandbox view shows maxExpiresAt when a lifetime cap is set and omits it when the cap is 0", async () => {
@@ -145,14 +157,45 @@ test("GET /stats reports live sandboxes and the pool", async () => {
 });
 
 test("egress log route and network in the view", async () => {
-  const { app } = makeApp({}, { OPENAI_API_KEY: "sk-test", AGENTBOX_SECRETS: '{"api.openai.com":"OPENAI_API_KEY"}' });
-  const created = await app.request("/sandboxes", { method: "POST", body: JSON.stringify({ secrets: ["api.openai.com"] }) });
+  const { app } = makeApp(
+    { apiKeys: [{ name: "default", key: "k" }] },
+    { AGENTBOX_API_KEY: "k", OPENAI_API_KEY: "sk-test", AGENTBOX_SECRETS: '{"api.openai.com":{"env":"OPENAI_API_KEY","keys":["default"]}}' },
+  );
+  const auth = { authorization: "Bearer k" };
+  const created = await app.request("/sandboxes", { method: "POST", headers: auth, body: JSON.stringify({ secrets: ["api.openai.com"] }) });
   assert.equal(created.status, 201);
   const body = (await created.json()) as { id: string; network: unknown };
   assert.deepEqual(body.network, { allowHosts: ["api.openai.com"], secretHosts: ["api.openai.com"] });
-  assert.deepEqual(await (await app.request(`/sandboxes/${body.id}/egress-log`)).json(), { allowHosts: ["api.openai.com"], denied: [] });
-  assert.equal((await app.request("/sandboxes", { method: "POST", body: JSON.stringify({ secrets: ["api.unconfigured.com"] }) })).status, 400);
-  assert.equal((await app.request("/sandboxes", { method: "POST", body: JSON.stringify({ allowHosts: ["bad host"] }) })).status, 400);
+  assert.deepEqual(await (await app.request(`/sandboxes/${body.id}/egress-log`, { headers: auth })).json(), { allowHosts: ["api.openai.com"], denied: [] });
+  assert.equal((await app.request("/sandboxes", { method: "POST", headers: auth, body: JSON.stringify({ secrets: ["api.unconfigured.com"] }) })).status, 400);
+  assert.equal((await app.request("/sandboxes", { method: "POST", headers: auth, body: JSON.stringify({ allowHosts: ["bad host"] }) })).status, 400);
+});
+
+test("a POST without a JSON content type is refused, which blocks a browser's cross-site form post", async () => {
+  const { app } = makeApp();
+  // The content types a cross-site form or fetch may send without a CORS preflight.
+  for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data"]) {
+    assert.equal((await app.request("/sandboxes", { method: "POST", body: "{}", headers: { "content-type": type } })).status, 415, `${type} is refused`);
+  }
+  assert.equal((await app.request("/sandboxes", { method: "POST", body: "{}", headers: { "content-type": "application/json; charset=utf-8" } })).status, 201, "a JSON content type with a charset is accepted");
+});
+
+test("a keyless server refuses a request addressed to a non-loopback host, which blocks DNS rebinding", async () => {
+  const { app } = makeApp();
+  assert.equal((await app.request("http://attacker.example/sandboxes", { method: "POST", body: "{}" })).status, 403);
+  // Every loopback spelling, with and without a port, is accepted.
+  for (const url of ["http://localhost/sandboxes", "http://127.0.0.1:7788/sandboxes", "http://localhost:7788/sandboxes", "http://[::1]:7788/sandboxes"]) {
+    assert.equal((await app.request(url, { method: "POST", body: "{}" })).status, 201, `${url} is accepted`);
+  }
+  // A keyed server is reached through its own host name, so the host check does not apply.
+  const { app: keyed } = makeApp({ apiKeys: [{ name: "default", key: "k" }] });
+  assert.equal((await keyed.request("http://agentbox.internal/sandboxes", { method: "POST", body: "{}", headers: { authorization: "Bearer k" } })).status, 201);
+});
+
+test("secrets are refused when the server runs without an API key, but allowHosts still works", async () => {
+  const { app } = makeApp({}, { OPENAI_API_KEY: "sk-test", AGENTBOX_SECRETS: '{"api.openai.com":"OPENAI_API_KEY"}' });
+  assert.equal((await app.request("/sandboxes", { method: "POST", body: JSON.stringify({ secrets: ["api.openai.com"] }) })).status, 403);
+  assert.equal((await app.request("/sandboxes", { method: "POST", body: JSON.stringify({ allowHosts: ["pypi.org"] }) })).status, 201);
 });
 
 test("a create for a secret bound to another key is 403 for this key and 201 for the allowed one", async () => {

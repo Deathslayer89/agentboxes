@@ -140,6 +140,9 @@ export class SandboxService {
   private egressFor(request: CreateSandboxRequest, keyName: string): { policy: EgressPolicy; network: SandboxNetwork } | undefined {
     if (request.allowHosts === undefined && request.secrets === undefined) return undefined;
     const authOn = this.config.apiKeys.length > 0;
+    if (!authOn && (request.secrets?.length ?? 0) > 0) {
+      throw new ForbiddenError('secrets are off while the server runs without an API key; set AGENTBOX_API_KEY and name the key in the secret\'s "keys" list');
+    }
     const secrets: Record<string, SecretHeader> = {};
     for (const host of request.secrets ?? []) {
       const secret = this.config.secrets[host];
@@ -161,9 +164,10 @@ export class SandboxService {
     return this.runtime.readoptEgress(sandbox.id, sandbox.handle as string, sandbox.network?.allowHosts ?? [], secrets);
   }
 
-  // Resolves secret headers by host from the current config, applying the same per-key check as create, so a key that has lost access to a secret does not keep it across a restart. Undefined if any host is no longer configured, or, when auth is on, its owner key is no longer in that secret's keys.
+  // Resolves secret headers by host from the current config, applying the same per-key check as create, so a key that has lost access to a secret does not keep it across a restart. Undefined if auth is now off, any host is no longer configured, or, when auth is on, its owner key is no longer in that secret's keys.
   private secretsFor(secretHosts: string[], owner: string): Record<string, SecretHeader> | undefined {
     const authOn = this.config.apiKeys.length > 0;
+    if (!authOn && secretHosts.length > 0) return undefined;
     const secrets: Record<string, SecretHeader> = {};
     for (const host of secretHosts) {
       const secret = this.config.secrets[host];

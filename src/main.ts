@@ -59,6 +59,8 @@ if (config.apiKeys.length > 0) {
       log.warn(`the secret for ${host} has no "keys" list, so no API key can use it. Add the allowed key names, for example AGENTBOX_SECRETS='{"${host}":{"env":"${secret.env}","keys":["<key-name>"]}}'.`);
     }
   }
+} else if (Object.keys(config.secrets).length > 0) {
+  log.warn('AGENTBOX_SECRETS is set but no API key is, so secrets are off; set AGENTBOX_API_KEY and name the key in each secret\'s "keys" list to use them');
 }
 const docker = new Docker();
 // Whether the database file was there before this process opened it, which tells an upgrade apart from a fresh install.

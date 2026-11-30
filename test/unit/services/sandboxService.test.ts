@@ -201,11 +201,12 @@ test("a template picks its image and its own pool; an unknown template is refuse
 test("allowHosts and secrets become an egress policy; the value comes from the server config and never touches the record", async () => {
   const { service, runtime, pools } = makeService({
     POOL_SIZES: "default:1",
+    AGENTBOX_API_KEYS: "default:k",
     OPENAI_API_KEY: "sk-test",
-    AGENTBOX_SECRETS: '{"api.openai.com":"OPENAI_API_KEY","api.anthropic.com":{"env":"OPENAI_API_KEY","header":"x-api-key"}}',
+    AGENTBOX_SECRETS: '{"api.openai.com":{"env":"OPENAI_API_KEY","keys":["default"]},"api.anthropic.com":{"env":"OPENAI_API_KEY","header":"x-api-key","keys":["default"]}}',
   });
   await pools.fill();
-  const box = await service.create({ allowHosts: ["pypi.org"], secrets: ["api.openai.com", "api.anthropic.com"] });
+  const box = await service.create({ allowHosts: ["pypi.org"], secrets: ["api.openai.com", "api.anthropic.com"] }, "default");
   assert.equal(box.startup.source, "cold", "a sandbox with a network never comes from the pool");
   assert.deepEqual(box.network, { allowHosts: ["pypi.org", "api.openai.com", "api.anthropic.com"], secretHosts: ["api.openai.com", "api.anthropic.com"] });
   assert.deepEqual(runtime.containers.get(box.handle ?? "")?.egress, {
@@ -213,7 +214,7 @@ test("allowHosts and secrets become an egress policy; the value comes from the s
     secrets: { "api.openai.com": { header: "Authorization", value: "Bearer sk-test" }, "api.anthropic.com": { header: "x-api-key", value: "sk-test" } },
   });
   assert.equal(JSON.stringify(box).includes("sk-test"), false);
-  await assert.rejects(service.create({ secrets: ["api.unconfigured.com"] }), /no secret is configured for api.unconfigured.com/);
+  await assert.rejects(service.create({ secrets: ["api.unconfigured.com"] }, "default"), /no secret is configured for api.unconfigured.com/);
   const plain = await service.create();
   assert.equal(plain.network, undefined);
   assert.equal(runtime.containers.get(plain.handle ?? "")?.egress, undefined);
@@ -239,10 +240,10 @@ test("a secret is injected only for an API key named in its keys list, and refus
   assert.equal(runtime.containers.size, before, "a refused request must not create a sandbox");
 });
 
-test("a secret with no keys list works when auth is off and is refused when auth is on", async () => {
+test("secrets are refused when auth is off, and a secret with no keys list is refused when auth is on", async () => {
   const off = makeService({ OPENAI_API_KEY: "sk", AGENTBOX_SECRETS: '{"api.openai.com":"OPENAI_API_KEY"}' });
-  const box = await off.service.create({ secrets: ["api.openai.com"] });
-  assert.equal(box.network?.secretHosts.includes("api.openai.com"), true);
+  await assert.rejects(off.service.create({ secrets: ["api.openai.com"] }), ForbiddenError);
+  assert.equal(off.runtime.containers.size, 0, "a refused request must not create a sandbox");
   const on = makeService({ AGENTBOX_API_KEYS: "alice:key-alice", OPENAI_API_KEY: "sk", AGENTBOX_SECRETS: '{"api.openai.com":"OPENAI_API_KEY"}' });
   await assert.rejects(on.service.create({ secrets: ["api.openai.com"] }, "alice"), ForbiddenError);
 });

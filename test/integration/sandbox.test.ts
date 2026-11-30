@@ -239,9 +239,9 @@ test("N1/N2/N3: an allowlisted sandbox reaches only the listed hosts; refusals a
 });
 
 test("K1: the proxy adds the secret for its host, and the secret is nowhere inside the sandbox", async () => {
-  const secretConfig = loadConfig({ ...process.env, DEFAULT_TTL_SECONDS: "120", TEST_API_KEY: "hunter2-never-inside", AGENTBOX_SECRETS: '{"httpbin.org":"TEST_API_KEY"}' });
+  const secretConfig = loadConfig({ ...process.env, DEFAULT_TTL_SECONDS: "120", TEST_API_KEY: "hunter2-never-inside", AGENTBOX_API_KEY: "ik", AGENTBOX_SECRETS: '{"httpbin.org":{"env":"TEST_API_KEY","keys":["default"]}}' });
   const withSecret = new SandboxService(new InMemorySandboxRepository(), templates, runtime, secretConfig, new SystemClock(), new RandomIdGenerator("sbxsec_"), new WarmPools());
-  const box = await withSecret.create({ secrets: ["httpbin.org"] });
+  const box = await withSecret.create({ secrets: ["httpbin.org"] }, "default");
   try {
     assert.deepEqual(box.network, { allowHosts: ["httpbin.org"], secretHosts: ["httpbin.org"] });
     const script = `import urllib.request
@@ -420,7 +420,7 @@ test("a proxy crash refuses new networked creates with 503, and a server restart
   const id = "srvtest_crash";
   const dir = mkdtempSync(join(tmpdir(), "agentbox-crash-"));
   const path = join(dir, "agentbox.db");
-  const cfg = loadConfig({ ...process.env, DEFAULT_TTL_SECONDS: "300", TEST_API_KEY: "crash-me", AGENTBOX_SECRETS: '{"httpbin.org":"TEST_API_KEY"}' });
+  const cfg = loadConfig({ ...process.env, DEFAULT_TTL_SECONDS: "300", TEST_API_KEY: "crash-me", AGENTBOX_API_KEY: "ck", AGENTBOX_SECRETS: '{"httpbin.org":{"env":"TEST_API_KEY","keys":["default"]}}' });
   const make = (store: SqliteStore) => {
     store.settings.set("server.id", id);
     const eg = new EgressProxyManager(docker, store.settings, id, dir);
@@ -433,7 +433,7 @@ test("a proxy crash refuses new networked creates with 503, and a server restart
   await run1.rt.init();
   let boxId = "";
   try {
-    boxId = (await run1.svc.create({ allowHosts: ["example.com"], secrets: ["httpbin.org"] })).id;
+    boxId = (await run1.svc.create({ allowHosts: ["example.com"], secrets: ["httpbin.org"] }, "default")).id;
     assert.equal((await fetchStatus(run1.svc, boxId, "https://httpbin.org/bearer")).stdout.trim(), "200");
     const caBefore = readFileSync(caCertPath, "utf8");
 
