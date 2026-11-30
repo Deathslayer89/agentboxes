@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir pandas numpy requests
 npm run agentbox -- template build data-science ./Dockerfile   # tags agentbox/data-science and labels it
 npm run agentbox -- template list
 curl -s localhost:7788/templates
-curl -s -X POST localhost:7788/sandboxes -d '{"template":"data-science"}'
+curl -s -X POST localhost:7788/sandboxes -H 'Content-Type: application/json' -d '{"template":"data-science"}'
 ```
 
 `templates/node/Dockerfile` is a ready-made template with Node 22, npm and git for TypeScript work: `npm run agentbox -- template build node templates/node/Dockerfile`, then `create({ template: "node" })`. An `npm ci` inside it needs `allowHosts: ["registry.npmjs.org", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]`, the GitHub ones for the prebuilt binaries of native modules; the egress log names any host still missing.

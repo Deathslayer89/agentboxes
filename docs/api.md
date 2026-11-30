@@ -4,12 +4,12 @@ Every endpoint with curl, then the TypeScript and Python clients and the MCP ser
 
 ```bash
 # create a sandbox (all fields optional: template, memoryMb, cpus, diskMb, pids, ttlSeconds)
-curl -s -X POST localhost:7788/sandboxes -d '{}'
+curl -s -X POST localhost:7788/sandboxes -H 'Content-Type: application/json' -d '{}'
 # {"id":"sbx_...","status":"ready","limits":{...},"startup":{"source":"pool","ms":0.3},"createdAt":"...","expiresAt":"...","maxExpiresAt":"..."}
 # maxExpiresAt is the latest expiry extend will grant (createdAt plus MAX_LIFETIME_SECONDS); it is absent when the cap is 0
 
 # run a command
-curl -s -X POST localhost:7788/sandboxes/sbx_.../exec -d '{"cmd":["python","-c","print(2+2)"],"timeoutMs":5000}'
+curl -s -X POST localhost:7788/sandboxes/sbx_.../exec -H 'Content-Type: application/json' -d '{"cmd":["python","-c","print(2+2)"],"timeoutMs":5000}'
 # {"exitCode":0,"stdout":"4\n","stderr":"","durationMs":...,"timedOut":false,"truncated":false}
 # past timeoutMs the command and its process group are killed: exitCode 137, timedOut true. A command that pushes the
 # sandbox past its memory cap takes the whole sandbox down (gVisor is one host process); the record is marked destroyed
@@ -19,14 +19,14 @@ curl -s -X POST localhost:7788/sandboxes/sbx_.../exec -d '{"cmd":["python","-c",
 # TTL, and a command stopped that way reports timedOut with reason "ttl".
 
 # same body, but stdout and stderr arrive as Server-Sent Events while the command runs, then an exit event
-curl -s -N -X POST localhost:7788/sandboxes/sbx_.../exec/stream -d '{"cmd":["python","-c","import time\nfor i in range(3): print(i); time.sleep(1)"]}'
+curl -s -N -X POST localhost:7788/sandboxes/sbx_.../exec/stream -H 'Content-Type: application/json' -d '{"cmd":["python","-c","import time\nfor i in range(3): print(i); time.sleep(1)"]}'
 # event: stdout        data: "0\n"
 # event: stdout        data: "1\n"
 # event: stdout        data: "2\n"
 # event: exit          data: {"exitCode":0,"durationMs":3045,"timedOut":false,"truncated":false}
 
 # run in a subdirectory with extra environment, for this command only
-curl -s -X POST localhost:7788/sandboxes/sbx_.../exec -d '{"cmd":["npm","test"],"cwd":"app","env":{"CI":"1"}}'
+curl -s -X POST localhost:7788/sandboxes/sbx_.../exec -H 'Content-Type: application/json' -d '{"cmd":["npm","test"],"cwd":"app","env":{"CI":"1"}}'
 
 # files live under /workspace; relative paths start there, ".." that leaves it is a 400
 curl -s -X PUT --data-binary @main.py "localhost:7788/sandboxes/sbx_.../files?path=main.py"
@@ -39,7 +39,7 @@ curl -s "localhost:7788/sandboxes/sbx_.../archive?path=repo" | tar -x -C ./out
 
 # keep a sandbox alive while it is in use: expiry becomes now plus ttlSeconds (default: its own TTL), capped at the
 # sandbox's maximum lifetime from creation (MAX_LIFETIME_SECONDS, default one day); past that, extend answers 409
-curl -s -X POST localhost:7788/sandboxes/sbx_.../extend -d '{"ttlSeconds":1800}'
+curl -s -X POST localhost:7788/sandboxes/sbx_.../extend -H 'Content-Type: application/json' -d '{"ttlSeconds":1800}'
 
 # list (live ones; add ?all=true for expired and destroyed), get, destroy
 curl -s localhost:7788/sandboxes

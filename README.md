@@ -31,9 +31,9 @@ By default the server listens on localhost with no auth. To expose it to other m
 ## First sandbox
 
 ```bash
-curl -s -X POST localhost:7788/sandboxes -d '{}'
+curl -s -X POST localhost:7788/sandboxes -H 'Content-Type: application/json' -d '{}'
 # {"id":"sbx_...","status":"ready","startup":{"source":"pool","ms":0.3},...}
-curl -s -X POST localhost:7788/sandboxes/sbx_.../exec -d '{"cmd":["python","-c","print(2+2)"]}'
+curl -s -X POST localhost:7788/sandboxes/sbx_.../exec -H 'Content-Type: application/json' -d '{"cmd":["python","-c","print(2+2)"]}'
 # {"exitCode":0,"stdout":"4\n","stderr":"","durationMs":31,"timedOut":false,"truncated":false}
 curl -s -X DELETE localhost:7788/sandboxes/sbx_...
 ```
@@ -124,14 +124,14 @@ Other settings, with defaults:
 A sandbox has no network unless you list hosts when you create it:
 
 ```bash
-curl -s -X POST localhost:7788/sandboxes -d '{"allowHosts":["pypi.org","files.pythonhosted.org"]}'
-# with AGENTBOX_SECRETS='{"api.openai.com":"OPENAI_API_KEY"}' set on the server:
-curl -s -X POST localhost:7788/sandboxes -d '{"secrets":["api.openai.com"]}'
+curl -s -X POST localhost:7788/sandboxes -H 'Content-Type: application/json' -d '{"allowHosts":["pypi.org","files.pythonhosted.org"]}'
+# secrets need an API key; with AGENTBOX_API_KEY=team-key and AGENTBOX_SECRETS='{"api.openai.com":{"env":"OPENAI_API_KEY","keys":["default"]}}' set on the server:
+curl -s -X POST localhost:7788/sandboxes -H 'Authorization: Bearer team-key' -H 'Content-Type: application/json' -d '{"secrets":["api.openai.com"]}'
 ```
 
 With `allowHosts`, the sandbox gets its own network where the only thing it can reach is an egress proxy. The proxy allows those hosts on ports 80 and 443 (write `host:port` for another port) and refuses everything else. Refusals are logged at `GET /sandboxes/:id/egress-log`. An allowed hostname that resolves to localhost, the cloud metadata address or a private IP is refused too.
 
-You declare secrets on the server with `AGENTBOX_SECRETS`, binding each host to one environment variable. A create request names which of those hosts it wants with `secrets`, and the server hands the value only to the proxy, which adds the header to outgoing requests. The key never enters the sandbox's environment or files; the proxy adds it on the way out, so a service that echoes request headers back would still show it to the sandbox. A request cannot name a variable or a host you did not configure. There's a test that searches the sandbox's environment and files for the value and checks it isn't there.
+You declare secrets on the server with `AGENTBOX_SECRETS`, binding each host to one environment variable. Secrets need auth: a server with no API key refuses a create that asks for one, and once keys are set a secret's `keys` list decides which keys may use it. A create request names which of those hosts it wants with `secrets`, and the server hands the value only to the proxy, which adds the header to outgoing requests. The key never enters the sandbox's environment or files; the proxy adds it on the way out, so a service that echoes request headers back would still show it to the sandbox. A request cannot name a variable or a host you did not configure. There's a test that searches the sandbox's environment and files for the value and checks it isn't there.
 
 More detail, including custom headers like `x-api-key` and which tools respect the proxy, is in [docs/network.md](docs/network.md).
 
@@ -141,7 +141,7 @@ A template is a Docker image with your packages preinstalled:
 
 ```bash
 agentbox template build data-science ./Dockerfile    # FROM python:3.12-slim, RUN pip install pandas numpy
-curl -s -X POST localhost:7788/sandboxes -d '{"template":"data-science"}'
+curl -s -X POST localhost:7788/sandboxes -H 'Content-Type: application/json' -d '{"template":"data-science"}'
 ```
 
 There's a Node 22 template in `templates/node/Dockerfile`. Pools per template and `npm ci` notes are in [docs/templates.md](docs/templates.md).
@@ -165,7 +165,11 @@ Run `npm run bench` to reproduce the table. The method, plus KVM and Firecracker
 - Single host. Sandbox records are in SQLite, and a restarted server picks up the sandboxes that are still running. Two servers can share a Docker host: each labels its containers with its own id and only touches its own. Restarting Docker, though, loses the egress proxy's state.
 - gVisor isn't a VM. It handles most syscalls itself, but some still reach the host kernel. If you need a separate kernel per sandbox, there's a Firecracker runtime, though it doesn't support every feature yet.
 - API keys separate users' sandboxes and limits, but everyone shares the same proxy, pool and Docker host, so this isn't strong multi-tenancy.
-- The egress proxy runs under runc, not gVisor, because gVisor does not attach networks added after a container starts. It holds the injected secret values in memory for every sandbox that has secrets, so a compromise of the proxy container would expose them. It drops all capabilities, runs as non-root with a read-only root, and is reachable only over sandbox networks with each sandbox's own token. Its certificate authority belongs to the server, which holds the private key on disk and sends it to the proxy over the proxy's control API. That API is plain HTTP on the default Docker bridge, guarded by an admin token, so the CA key is readable by anyone who can sniff that bridge. If the proxy crashes, new allowlisted or secret sandboxes are refused with 503 until you restart the server, which starts a fresh proxy and restores egress for the existing sandboxes within about 40 seconds, once each sandbox's network stack drops the old proxy's MAC; a restart with no crash reuses the proxy and keeps egress uninterrupted.
+- The egress proxy is the least isolated part, and the one that concentrates secrets:
+  - It runs under runc, not gVisor, because gVisor does not attach networks added after a container starts. It drops all capabilities and runs as non-root with a read-only root, reachable only over sandbox networks, each with its own token.
+  - It holds every secret sandbox's injected values in memory, so a compromise of the proxy container exposes them.
+  - The server configures it over a control API that is plain HTTP on the Docker default bridge, guarded by an admin token. Anything that can sniff that bridge, meaning root on the host or another container on the default bridge, can read what crosses it: the admin token, the CA private key, and the injected secret values.
+  - If it crashes, new allowlisted or secret sandboxes are refused with 503 until you restart the server, which starts a fresh proxy and restores egress for the existing sandboxes within about 40 seconds, once each sandbox's network stack drops the old proxy's MAC. A restart with no crash reuses it and keeps egress uninterrupted.
 - `/workspace` lives in RAM. A big `node_modules` or repo uses memory, up to `diskMb`. Going past it gives "no space left", not an OOM kill.
 - Nothing inside a sandbox is reachable from outside, and nothing is kept after the TTL, so you can't use it to host previews.
 
