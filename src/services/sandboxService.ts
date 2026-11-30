@@ -115,7 +115,17 @@ export class SandboxService {
     sandbox.startup.ms = Math.round((performance.now() - startedAt) * 10) / 10;
     sandbox.status = "ready";
     this.sandboxes.save(sandbox);
-    this.armDeadline(sandbox);
+    // Arm the sandbox's own deadline before handing it out, so its TTL holds even if the server later goes down; a sandbox that cannot be armed is destroyed rather than left to run forever.
+    if (sandbox.handle !== undefined) {
+      try {
+        await this.runtime.setDeadline(sandbox.handle, sandbox.expiresAt);
+      } catch (e) {
+        this.sandboxes.delete(sandbox.id);
+        await this.runtime.destroy(sandbox.handle).catch(() => {});
+        this.log.warn({ sandbox: sandbox.id, owner, err: e }, "could not arm the sandbox's own deadline; sandbox destroyed");
+        throw e;
+      }
+    }
     this.metrics.creates[sandbox.startup.source] += 1;
     this.log.info(
       { sandbox: sandbox.id, owner, template, source: sandbox.startup.source, ms: sandbox.startup.ms, limits, allowHosts: egress?.network.allowHosts, secretHosts: egress?.network.secretHosts },

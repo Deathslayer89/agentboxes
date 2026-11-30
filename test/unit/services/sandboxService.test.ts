@@ -37,6 +37,14 @@ test("create starts a container with the server defaults and a TTL", async () =>
   assert.equal(service.get("sbx_1").status, "ready");
 });
 
+test("a sandbox whose own deadline cannot be armed is destroyed, not handed out", async () => {
+  const { service, runtime } = makeService();
+  runtime.deadlineError = new Error("docker exec failed");
+  await assert.rejects(service.create(), /docker exec failed/);
+  assert.equal(runtime.containers.size, 0, "the container is destroyed");
+  assert.equal(service.list(true).length, 0, "no record is left behind");
+});
+
 test("custom limits are passed to the runtime; above the maximum is rejected", async () => {
   const { service, runtime } = makeService({ MAX_MEMORY_MB: "1024" });
   const sandbox = await service.create({ memoryMb: 1024, cpus: 0.5 });

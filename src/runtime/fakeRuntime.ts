@@ -15,6 +15,8 @@ export class FakeRuntime implements SandboxRuntime {
   startGate: Promise<void> | undefined;
   // When set, merged into the next exec() result, for example { timedOut: true, exitCode: 137 }.
   nextExecResult: Partial<RuntimeExecResult> | undefined;
+  // When set, the next setDeadline() throws this instead of recording the deadline.
+  deadlineError: Error | undefined;
   // Handles whose container has exited; listManaged() reports them as not running.
   readonly dead = new Set<string>();
   // handle -> the last deadline the service set
@@ -93,6 +95,11 @@ export class FakeRuntime implements SandboxRuntime {
   }
 
   async setDeadline(handle: string, at: Date): Promise<void> {
+    if (this.deadlineError !== undefined) {
+      const error = this.deadlineError;
+      this.deadlineError = undefined;
+      throw error;
+    }
     this.container(handle);
     this.deadlines.set(handle, at);
   }
